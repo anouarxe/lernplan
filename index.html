@@ -69,6 +69,14 @@ a { color: var(--accent); }
 .brand { display: flex; align-items: center; gap: 10px; font-family: var(--font-display); font-size: 1.35rem; }
 .logo { width: 30px; height: 30px; border-radius: 9px; background: linear-gradient(135deg, var(--accent), var(--accent-2)); display: grid; place-items: center; box-shadow: 0 4px 12px rgba(194,52,77,.3); }
 .logo svg { width: 16px; height: 16px; }
+.tb-r { display: flex; align-items: center; gap: 8px; }
+.askbtn { display: inline-flex; align-items: center; gap: 6px; border: 0; border-radius: 999px; padding: 6px 12px; font-size: .8rem; font-weight: 600; color: #fff; background: linear-gradient(135deg, var(--accent), var(--accent-2)); box-shadow: 0 4px 12px rgba(194,52,77,.25); }
+.askbtn svg { width: 15px; height: 15px; }
+@media (max-width: 420px) { .askbtn span { display: none; } .askbtn { padding: 7px; } }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { border: 1px solid var(--line); background: var(--paper); border-radius: 999px; padding: 5px 11px; font-size: .8rem; }
+textarea { width: 100%; min-height: 110px; border: 1px solid var(--line); background: var(--paper); border-radius: 12px; padding: 10px 12px; font: inherit; color: inherit; resize: vertical; }
+label.cb { display: flex; gap: 8px; align-items: flex-start; font-size: .84rem; color: var(--muted); }
 .status { font-size: .78rem; color: var(--muted); background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 5px 11px; display: inline-flex; align-items: center; gap: 6px; }
 .status i { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
 .status.warn { color: var(--accent); }
@@ -284,6 +292,8 @@ ul.items { list-style: none; margin: 0; padding: 0; }
 .rt .r2 { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .wdchip { border: 1px solid var(--line); background: var(--card); border-radius: 999px; padding: 3px 9px; font-size: .76rem; }
 .wdchip[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.rp-li { display: grid; grid-template-columns: 82px 1fr; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: .86rem; }
+.rp-li .tn { color: var(--muted); }
 .rp { width: 100%; border-collapse: collapse; font-size: .85rem; }
 .rp th { text-align: left; font-size: .72rem; color: var(--muted); font-weight: 600; padding: 6px 4px; border-bottom: 1px solid var(--line); }
 .rp td { padding: 7px 4px; border-bottom: 1px solid var(--line); }
@@ -296,7 +306,7 @@ ul.items { list-style: none; margin: 0; padding: 0; }
   <header class="topbar">
     <div class="brand"><span class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>Lernplan</div>
     <div class="topnav-slot" id="topnav"></div>
-    <button class="status" id="status" data-act="sync"><i></i><span>Lade …</span></button>
+    <div class="tb-r"><button class="askbtn" data-act="ask" aria-label="Claude fragen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5l1.9 5.1 5.1 1.9-5.1 1.9L12 17.5l-1.9-5.1L5 10.5l5.1-1.9z"/><path d="M18.5 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/></svg><span>Frag Claude</span></button><button class="status" id="status" data-act="sync"><i></i><span>Lade …</span></button></div>
   </header>
   <div id="focus" class="focus" hidden></div>
   <main id="main"><div class="notice">Lernplan wird geladen.</div></main>
@@ -453,25 +463,32 @@ ul.items { list-style: none; margin: 0; padding: 0; }
       let dl = e.deadline || (e.phase === "review" ? (ex ? addDays(ex, -2) : readyBy(m)) : readyBy(m) || (ex ? addDays(ex, -2) : ""));
       if (!dl || dl < start) dl = dl && dl < start ? start : addDays(start, 60);
       let ea = e.from && e.from > start ? e.from : start; if (ea > dl) ea = dl;
-      const base = (S.base.get(e.id) || e).date || start;
-      const tg = base < ea ? ea : base > dl ? dl : base;
-      return { e, ea, dl, tg, h: Number(e.hours) || 0.5 };
-    }).sort((a, b) => a.tg.localeCompare(b.tg) || a.dl.localeCompare(b.dl) || a.e.id.localeCompare(b.e.id));
-    const res = [], over = [];
+      const cur = e.date || start, late = cur < start;
+      return { e, ea, dl, cur, late, h: Number(e.hours) || 0.5 };
+    }).sort((a, b) => (b.late - a.late) || a.cur.localeCompare(b.cur) || a.e.id.localeCompare(b.e.id, "de", { numeric: true }));
+    // liegen gebliebene Aufgaben zuerst ab dem Starttag, alles andere rückt bei Bedarf nach hinten
+    const res = [], over = [], last = {};
+    let lateEnd = "";
     for (const j of jobs) {
+      if (!j.late && lateEnd && j.ea < lateEnd && lateEnd <= j.dl) j.ea = lateEnd;
       const fits = (d) => L(d) + j.h <= capOf(d) + 1e-9 && P(d, j.e.moduleId) < (j.h <= 1.5 ? 2 : 1);
+      let from = j.late ? j.ea : (j.cur < j.ea ? j.ea : j.cur > j.dl ? j.dl : j.cur);
+      if (last[j.e.moduleId] && last[j.e.moduleId] > from && last[j.e.moduleId] <= j.dl) from = last[j.e.moduleId];
       let day = null;
-      for (let d = j.tg; d <= j.dl && !day; d = addDays(d, 1)) if (fits(d)) day = d;
-      for (let d = addDays(j.tg, -1); d >= j.ea && !day; d = addDays(d, -1)) if (fits(d)) day = d;
+      for (let d = from; d <= j.dl && !day; d = addDays(d, 1)) if (fits(d)) day = d;
+      for (let d = addDays(from, -1); d >= j.ea && !day; d = addDays(d, -1)) if (fits(d)) day = d;
       if (!day) {
         let best = null, bv = 1e9;
-        for (let d = j.ea; d <= j.dl; d = addDays(d, 1)) { if (capOf(d) <= 1) continue; const v = L(d) + j.h - capOf(d) + Math.abs(diff(d, j.tg)) / 1000; if (v < bv) { bv = v; best = d; } }
+        for (let d = j.ea; d <= j.dl; d = addDays(d, 1)) { if (capOf(d) <= 1) continue; const v = L(d) + j.h - capOf(d) + Math.abs(diff(d, from)) / 1000; if (v < bv) { bv = v; best = d; } }
         day = best || j.dl; over.push(j.e);
       }
-      put(day, j.e); res.push([j.e, day]);
+      put(day, j.e); res.push([j.e, day, j.late]);
+      if (j.late && day > lateEnd) lateEnd = day;
+      if (!last[j.e.moduleId] || day > last[j.e.moduleId]) last[j.e.moduleId] = day;
     }
-    return { start, res, over, moved: res.filter(([e, d]) => e.date !== d).length };
+    return { start, res, over, moved: res.filter(([e, d]) => e.date !== d).length, late: res.filter((r) => r[2]) };
   }
+  window.lpPlanPreview = planReplan;
   function openReplan() {
     const r = planReplan(), t = today();
     const mods = [...S.modules.values()].filter((m) => !m.archived && m.examDate && m.examDate >= t).sort((a, b) => a.examDate.localeCompare(b.examDate));
@@ -481,7 +498,9 @@ ul.items { list-style: none; margin: 0; padding: 0; }
       return "<tr><td><b>" + esc(m.code) + '</b></td><td class="tn">' + esc(fDate.format(parse(m.examDate))) + '</td><td class="tn">' + (m.readyBy ? esc(fDate.format(parse(m.readyBy))) : "") + '</td><td class="tn">' + (last ? esc(fDate.format(parse(last))) : "fertig") + "</td></tr>";
     }).join("");
     sheet('<div class="sheet" role="dialog" aria-labelledby="rpT"><h2 id="rpT">Plan neu verteilen</h2>' +
-      '<p class="empty" style="margin:0">Alle offenen Lernaufgaben werden ab ' + (r.start === t ? "heute" : "morgen") + " neu auf die Tage gelegt. Erledigtes bleibt erledigt. Neuer Stoff muss bis zum Stichtag sitzen, danach bleiben nur Altklausuren und Wiederholung bis zur Prüfung. Sonntage bleiben bis Ende Januar frei.</p>" +
+      '<p class="empty" style="margin:0">Alle offenen Lernaufgaben werden ab ' + (r.start === t ? "heute" : "morgen") + " neu auf die Tage gelegt. Erledigtes bleibt erledigt, die Reihenfolge innerhalb eines Moduls auch. Neuer Stoff muss bis zum Stichtag sitzen, danach bleiben nur Altklausuren und Wiederholung bis zur Prüfung. Sonntage bleiben bis Ende Januar frei.</p>" +
+      (r.late.length ? '<p style="margin:0"><b>Liegen geblieben kommt zuerst:</b> ' + r.late.length + " Aufgaben, fertig bis " + esc(fShort.format(parse(r.late.map((x) => x[1]).sort().pop()))) + ". Alles, was danach geplant war, rückt bei Bedarf nach hinten.</p>" : "") +
+      '<div class="sec" style="margin:4px 0 -6px">Als Nächstes</div><ul class="items rp-next">' + r.res.slice().sort((a, b) => a[1].localeCompare(b[1])).slice(0, 6).map(([e, d, l]) => { const m = mod(e.moduleId); return '<li class="rp-li"><span class="tn">' + esc(fShort.format(parse(d))) + '</span><span><b>' + esc(m ? m.code : "") + "</b> " + esc(e.title) + (l ? ' <span class="tag hi">lag liegen</span>' : "") + "</span></li>"; }).join("") + "</ul>" +
       '<table class="rp"><thead><tr><th>Modul</th><th>Prüfung</th><th>Drauf bis</th><th>Letzte neue Aufgabe</th></tr></thead><tbody>' + rows + "</tbody></table>" +
       '<p class="empty" style="margin:0">' + r.res.length + " offene Aufgaben, davon " + r.moved + " mit neuem Datum." + (r.over.length ? " " + r.over.length + " passen nur, wenn ein Tag etwas voller wird als geplant." : " Alles passt in die geplanten Lernzeiten.") + "</p>" +
       '<div class="actions"><button class="btn primary" data-act="replanGo">Übernehmen</button><button class="btn" data-close="1">Abbrechen</button></div></div>');
@@ -491,6 +510,50 @@ ul.items { list-style: none; margin: 0; padding: 0; }
     for (const [e, d] of r.res) if (e.date !== d || e.time) S.ov[e.id] = Object.assign({}, S.ov[e.id], { date: d, time: "", u: now });
     S.ov["cfg-replan"] = { rev: S.rev || "", u: now };
     closeSheet(); commit(); toast(r.moved + " Aufgaben neu verteilt.");
+  }
+
+  // ---------- Frag Claude: opens Claude with the question and the plan context ----------
+  const isApple = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+  const isMobile = /iPhone|iPad|Android/.test(navigator.userAgent);
+  function askAbout(e) {
+    const m = mod(e.moduleId);
+    return "Hilf mir bei dieser Lernaufgabe: „" + e.title + "“" + (m ? " im Modul " + m.name : "") + "." + (e.details ? " Hinweis aus meinem Plan: " + e.details : "") + " Erklär mir, wie ich vorgehe, und stell mir danach eine Kontrollfrage.";
+  }
+  function planContext() {
+    const t = today(), d = S.day || t, L = [];
+    L.push("Kontext aus meiner Lernplan-App (Maschinenbau, WiSe 2026/27), Stand " + fLong.format(new Date()) + ":");
+    const ex = exams().filter((e) => e.date >= t).slice(0, 8);
+    if (ex.length) L.push("Prüfungen: " + ex.map((e) => { const m = mod(e.moduleId); return (m ? m.name : e.title) + " am " + fDate.format(parse(e.date)) + (m && m.readyBy ? " (Stoff drauf bis " + fDate.format(parse(m.readyBy)) + ")" : ""); }).join("; ") + ".");
+    const day = active().filter((e) => e.date === d && isTask(e));
+    if (day.length) L.push("Geplant für " + (d === t ? "heute" : fShort.format(parse(d))) + ": " + day.map((e) => (mod(e.moduleId) ? mod(e.moduleId).code + " " : "") + e.title + " (" + hrs(e.hours || 0.5) + (e.done ? ", erledigt" : "") + ")").join("; ") + ".");
+    const late = active().filter((e) => !e.done && e.date && e.date < t && isTask(e) && e.type !== "Wiederholung" && !stale(e));
+    if (late.length) L.push("Liegen geblieben: " + late.length + " Aufgaben, " + hrs(sumH(late)) + " (" + late.slice(0, 8).map((e) => (mod(e.moduleId) ? mod(e.moduleId).code + " " : "") + e.title).join("; ") + (late.length > 8 ? " und weitere" : "") + ").");
+    const mods = [...S.modules.values()].filter((m) => !m.archived && m.examDate >= t).map((m) => { const a = active().filter((e) => e.moduleId === m.id && isTask(e)); return m.code + " " + a.filter((e) => e.done).length + "/" + a.length; });
+    if (mods.length) L.push("Fortschritt je Modul (erledigt/gesamt): " + mods.join(", ") + ".");
+    L.push("Ich arbeite Mo und Di 8 bis 16:30 Uhr und Mi 8 bis 12 Uhr. Antworte auf Deutsch.");
+    return L.join("\n");
+  }
+  function openAsk(pre) {
+    const chips = [["Wie hole ich meinen Rückstand auf?", "Wie hole ich meinen Rückstand auf, ohne die Stichtage zu reißen? Mach mir einen konkreten Vorschlag für die nächsten 7 Tage."],
+      ["Was ist heute am wichtigsten?", "Was sollte ich heute zuerst machen und warum? Ich habe nur begrenzt Zeit."],
+      ["Quiz mich", "Stell mir 5 Fragen zum Stoff meiner heutigen Aufgaben, eine nach der anderen, und bewerte meine Antworten."],
+      ["Erklär mir ein Thema", "Erklär mir Schritt für Schritt: "]];
+    sheet('<div class="sheet" role="dialog" aria-labelledby="qT"><h2 id="qT">Frag Claude</h2>' +
+      '<div class="chips">' + chips.map(([l, q]) => '<button type="button" class="chip" data-act="askChip" data-q="' + esc(q) + '">' + esc(l) + "</button>").join("") + "</div>" +
+      '<div class="field"><label for="askQ">Deine Frage</label><textarea id="askQ" placeholder="Was möchtest du wissen?">' + esc(pre || "") + "</textarea></div>" +
+      '<label class="cb"><input type="checkbox" id="askCtx" checked> Meinen Plan mitschicken (Prüfungen, heutige Aufgaben, Rückstand, Fortschritt)</label>' +
+      '<div class="actions"><button class="btn primary" data-act="askGo" data-target="web">In Claude öffnen</button>' + (isApple && !isMobile ? '<button class="btn" data-act="askGo" data-target="desktop">In Claude Desktop öffnen</button>' : "") + '<button class="btn" data-close="1">Abbrechen</button></div>' +
+      '<p class="empty" style="margin:0;font-size:.78rem">Claude öffnet sich mit deiner Frage im Eingabefeld, du schickst sie dort ab. Der Text wird zusätzlich kopiert, falls das Feld leer bleibt.</p></div>');
+    const ta = $("#askQ"); if (ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
+  }
+  function sendAsk(target) {
+    const q = ($("#askQ").value || "").trim(); if (!q) { $("#askQ").focus(); return; }
+    let txt = q + ($("#askCtx").checked ? "\n\n" + planContext() : "");
+    if (txt.length > 12000) txt = txt.slice(0, 12000);
+    try { navigator.clipboard && navigator.clipboard.writeText(txt).catch(() => {}); } catch (e) {}
+    const url = (target === "desktop" ? "claude://claude.ai/new?q=" : "https://claude.ai/new?q=") + encodeURIComponent(txt);
+    closeSheet();
+    if (target === "desktop") location.href = url; else { const w = window.open(url, "_blank"); if (!w) location.href = url; }
   }
 
   // ---------- sync (secret gist in the user's GitHub account) ----------
@@ -640,7 +703,7 @@ ul.items { list-style: none; margin: 0; padding: 0; }
         "</div>" + (e.ro ? "" : '<div class="actions">' +
         '<label class="inl" for="d-' + esc(e.id) + '">Datum <input type="date" id="d-' + esc(e.id) + '" data-act="date" value="' + esc(e.date || "") + '"></label>' +
         (isTask(e) ? '<label class="inl" for="u-' + esc(e.id) + '">Uhrzeit <input type="time" id="u-' + esc(e.id) + '" data-act="time" value="' + esc(e.time || "") + '"></label>' + (e.time ? '<button class="link" data-act="autotime">automatisch</button>' : "") : "") +
-        (LIB.m.some((x) => x.mod === e.moduleId) ? '<a href="#bibliothek" data-act="lib" data-mod="' + esc(e.moduleId) + '" style="font-size:.84rem">Lernstrategie</a>' : "") + "</div>") + "</div>";
+        (LIB.m.some((x) => x.mod === e.moduleId) ? '<a href="#bibliothek" data-act="lib" data-mod="' + esc(e.moduleId) + '" style="font-size:.84rem">Lernstrategie</a>' : "") + '<button class="link" data-act="ask">Claude dazu fragen</button>' + "</div>") + "</div>";
     }
     return h + "</li>";
   }
@@ -877,6 +940,9 @@ ul.items { list-style: none; margin: 0; padding: 0; }
     else if (act === "sync") openSync();
     else if (act === "routine") openRoutine();
     else if (act === "replan") openReplan();
+    else if (act === "ask") openAsk(e ? askAbout(e) : "");
+    else if (act === "askChip") { const ta = $("#askQ"); if (ta) { ta.value = el.dataset.q; ta.focus(); } }
+    else if (act === "askGo") sendAsk(el.dataset.target);
     else if (act === "replanGo") doReplan();
     else if (act === "addSheet") openAdd();
     else if (act === "lib") { S.openCards.add("libm-" + el.dataset.mod); }
