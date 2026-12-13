@@ -77,6 +77,21 @@ a { color: var(--accent); }
 .chip { border: 1px solid var(--line); background: var(--paper); border-radius: 999px; padding: 5px 11px; font-size: .8rem; }
 textarea { width: 100%; min-height: 110px; border: 1px solid var(--line); background: var(--paper); border-radius: 12px; padding: 10px 12px; font: inherit; color: inherit; resize: vertical; }
 label.cb { display: flex; gap: 8px; align-items: flex-start; font-size: .84rem; color: var(--muted); }
+.mat { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--line); padding-top: 10px; }
+.matlbl { font-size: .74rem; font-weight: 600; color: var(--muted); letter-spacing: .04em; text-transform: uppercase; }
+textarea.note { min-height: 90px; font-size: .9rem; }
+.attl { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.att { width: 100%; display: grid; grid-template-columns: 26px 1fr; gap: 0 8px; align-items: center; text-align: left; border: 1px solid var(--line); background: var(--card); border-radius: 10px; padding: 8px 10px; }
+.att .ai { color: var(--accent); font-size: 1rem; text-align: center; }
+.att .an { font-weight: 500; overflow-wrap: anywhere; }
+.att .ai { grid-row: span 2; }
+.att .as { font-size: .74rem; color: var(--muted); grid-column: 2; }
+.saved { font-size: .78rem; color: var(--ok); }
+.has-mat { color: var(--accent-2); font-weight: 600; }
+.sheet.wide { max-width: 760px; }
+.viewimg { max-width: 100%; max-height: 62vh; object-fit: contain; border-radius: 12px; border: 1px solid var(--line); align-self: center; }
+.viewpdf { width: 100%; height: 62vh; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
+label.btn { cursor: pointer; }
 .status { font-size: .78rem; color: var(--muted); background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 5px 11px; display: inline-flex; align-items: center; gap: 6px; }
 .status i { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
 .status.warn { color: var(--accent); }
@@ -364,7 +379,7 @@ ul.items { list-style: none; margin: 0; padding: 0; }
     for (const [id, b] of S.base) {
       const o = S.ov[id];
       if (!o) { m.set(id, b); continue; }
-      const p = {}; ["done", "doneAt", "date", "time"].forEach((k) => { if (k in o) p[k] = o[k]; });
+      const p = {}; ["done", "doneAt", "date", "time", "note", "att"].forEach((k) => { if (k in o) p[k] = o[k]; });
       m.set(id, Object.assign({}, b, p));
     }
     for (const id in S.ov) { const o = S.ov[id]; if (!isMeta(id) && !S.base.has(id) && o.title && !o.del) m.set(id, Object.assign({}, o, { id })); }
@@ -517,7 +532,7 @@ ul.items { list-style: none; margin: 0; padding: 0; }
   const isMobile = /iPhone|iPad|Android/.test(navigator.userAgent);
   function askAbout(e) {
     const m = mod(e.moduleId);
-    return "Hilf mir bei dieser Lernaufgabe: „" + e.title + "“" + (m ? " im Modul " + m.name : "") + "." + (e.details ? " Hinweis aus meinem Plan: " + e.details : "") + " Erklär mir, wie ich vorgehe, und stell mir danach eine Kontrollfrage.";
+    return "Hilf mir bei dieser Lernaufgabe: „" + e.title + "“" + (m ? " im Modul " + m.name : "") + "." + (e.details ? " Hinweis aus meinem Plan: " + e.details : "") + (e.note ? " Meine Notizen dazu: " + String(e.note).slice(0, 3000) : "") + " Erklär mir, wie ich vorgehe, und stell mir danach eine Kontrollfrage.";
   }
   function planContext() {
     const t = today(), d = S.day || t, L = [];
@@ -564,7 +579,7 @@ ul.items { list-style: none; margin: 0; padding: 0; }
   async function gh(path, opt) {
     const r = await fetch(API + path, Object.assign({ cache: "no-store", headers: { Authorization: "Bearer " + LS.get("lp-token"), Accept: "application/vnd.github+json", "Content-Type": "application/json" } }, opt));
     if (!r.ok) { const e = new Error("http " + r.status); e.status = r.status; throw e; }
-    return r.json();
+    return r.status === 204 ? null : r.json();
   }
   async function sync() {
     if (!LS.get("lp-token")) { setStatus("Nur dieses Gerät", true); return; }
@@ -593,6 +608,7 @@ ul.items { list-style: none; margin: 0; padding: 0; }
       if (pulled) { saveLocal(); rebuild(); render(); }
       if (push) await gh("/gists/" + id, { method: "PATCH", body: JSON.stringify({ files: { [FILE]: { content: JSON.stringify({ v: 1, e: S.ov }) } } }) });
       setStatus("Synchronisiert");
+      setTimeout(uploadPending, 500);
     } catch (err) {
       if (err.status === 401 || err.status === 403) setStatus("Token ungültig", true);
       else if (err.status === 404) { LS.del("lp-gist"); setStatus("Sync-Datei fehlt", true); }
@@ -682,6 +698,7 @@ ul.items { list-style: none; margin: 0; padding: 0; }
     else if (e.time && e.type !== "Klausur") meta.push('<span class="tn">' + esc(e.time) + "</span>");
     if (e.type === "Klausur" && e.time) meta.push('<span class="tn">' + esc(e.time) + "</span>");
     if (e.hours && isTask(e) && !o.span) meta.push('<span class="tn">' + hrs(e.hours) + "</span>");
+    if (e.note || (e.att && e.att.length)) meta.push('<span class="has-mat" title="Notizen oder Dateien">' + (e.note ? "Notiz" : "") + (e.note && e.att && e.att.length ? " · " : "") + (e.att && e.att.length ? e.att.length + (e.att.length === 1 ? " Datei" : " Dateien") : "") + "</span>");
     if (late && !o.inLate) meta.push('<span class="late-txt">überfällig</span>');
     let tag = "";
     if (e.type === "Klausur") tag = '<span class="tag exam">Klausur</span>';
@@ -703,10 +720,122 @@ ul.items { list-style: none; margin: 0; padding: 0; }
         "</div>" + (e.ro ? "" : '<div class="actions">' +
         '<label class="inl" for="d-' + esc(e.id) + '">Datum <input type="date" id="d-' + esc(e.id) + '" data-act="date" value="' + esc(e.date || "") + '"></label>' +
         (isTask(e) ? '<label class="inl" for="u-' + esc(e.id) + '">Uhrzeit <input type="time" id="u-' + esc(e.id) + '" data-act="time" value="' + esc(e.time || "") + '"></label>' + (e.time ? '<button class="link" data-act="autotime">automatisch</button>' : "") : "") +
-        (LIB.m.some((x) => x.mod === e.moduleId) ? '<a href="#bibliothek" data-act="lib" data-mod="' + esc(e.moduleId) + '" style="font-size:.84rem">Lernstrategie</a>' : "") + '<button class="link" data-act="ask">Claude dazu fragen</button>' + "</div>") + "</div>";
+        (LIB.m.some((x) => x.mod === e.moduleId) ? '<a href="#bibliothek" data-act="lib" data-mod="' + esc(e.moduleId) + '" style="font-size:.84rem">Lernstrategie</a>' : "") + '<button class="link" data-act="ask">Claude dazu fragen</button>' + "</div>") + (e.ro ? "" : matHTML(e)) + "</div>";
     }
     return h + "</li>";
   }
+  // ---------- notes and files per task ----------
+  const fsize = (n) => n > 1048576 ? (n / 1048576).toFixed(1).replace(".", ",") + " MB" : Math.max(1, Math.round(n / 1024)) + " KB";
+  function matHTML(e) {
+    const att = e.att || [];
+    return '<div class="mat"><label class="matlbl" for="n-' + esc(e.id) + '">Notizen</label><textarea id="n-' + esc(e.id) + '" class="note" data-act="note" placeholder="Zusammenfassung, Formeln, offene Fragen, was beim Rechnen schiefging">' + esc(e.note || "") + "</textarea>" +
+      '<div class="matlbl">Dateien und Links</div>' + (att.length ? '<ul class="attl">' + att.map((a) => '<li><button class="att" data-act="attOpen" data-aid="' + esc(a.id) + '"><span class="ai">' + (a.link ? "↗" : /^image\//.test(a.type || "") ? "▣" : "▤") + '</span><span class="an">' + esc(a.name) + '</span><span class="as">' + (a.link ? "Link" : fsize(a.size || 0) + (a.gist ? " · alle Geräte" : a.pending ? " · wird hochgeladen" : " · nur dieses Gerät")) + "</span></button></li>").join("") + "</ul>" : "") +
+      '<div class="actions"><label class="btn sm" for="f-' + esc(e.id) + '">Datei hinzufügen</label><input type="file" id="f-' + esc(e.id) + '" data-act="attFile" multiple accept="image/*,application/pdf,.txt,.md,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.key,.pages,.numbers,.goodnotes" hidden>' +
+      '<button class="btn sm" data-act="linkAdd">Link hinzufügen</button><span class="saved" id="s-' + esc(e.id) + '"></span></div></div>';
+  }
+  let noteT = {};
+  function saveNote(id, text) {
+    clearTimeout(noteT[id]);
+    noteT[id] = setTimeout(() => {
+      S.ov[id] = Object.assign({}, S.ov[id], { note: text, u: Date.now() });
+      saveLocal(); rebuild(); queueSync();
+      const s = document.getElementById("s-" + id); if (s) { s.textContent = "Notiz gespeichert"; setTimeout(() => { if (s) s.textContent = ""; }, 1500); }
+    }, 600);
+  }
+  // local file store (IndexedDB), per device
+  const IDB = {
+    p: null,
+    open() { if (!this.p) this.p = new Promise((res, rej) => { try { const r = indexedDB.open("lernplan-files", 1); r.onupgradeneeded = () => r.result.createObjectStore("f"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); } catch (e) { rej(e); } }); return this.p; },
+    async run(mode, fn) { const db = await this.open(); return new Promise((res, rej) => { const t = db.transaction("f", mode), q = fn(t.objectStore("f")); t.oncomplete = () => res(q && q.result); t.onerror = () => rej(t.error); }); },
+    get(k) { return this.run("readonly", (s) => s.get(k)).catch(() => null); },
+    put(k, v) { return this.run("readwrite", (s) => s.put(v, k)).catch(() => null); },
+    del(k) { return this.run("readwrite", (s) => s.delete(k)).catch(() => null); }
+  };
+  const SYNC_MAX = 900 * 1024; // bigger files stay on the device
+  async function shrinkImage(file) {
+    if (!/^image\/(jpeg|png|webp|heic|heif)/.test(file.type)) return file;
+    try {
+      const bmp = await createImageBitmap(file), k = Math.min(1, 1800 / Math.max(bmp.width, bmp.height));
+      const c = document.createElement("canvas"); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+      c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+      const b = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.82));
+      return b && b.size < file.size ? new File([b], file.name.replace(/\.\w+$/, "") + ".jpg", { type: "image/jpeg" }) : file;
+    } catch (e) { return file; }
+  }
+  const toB64 = (blob) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1] || ""); r.onerror = () => rej(r.error); r.readAsDataURL(blob); });
+  const fromB64 = async (b64, type) => (await fetch("data:" + (type || "application/octet-stream") + ";base64," + b64)).blob();
+  async function uploadAtt(a, blob) {
+    if (!LS.get("lp-token") || blob.size > SYNC_MAX) return null;
+    const g = await gh("/gists", { method: "POST", body: JSON.stringify({ description: "Lernplan-Datei: " + a.name, public: false, files: { "datei.b64": { content: await toB64(blob) } } }) });
+    return g && g.id;
+  }
+  function setAtt(taskId, fn) { const e = S.entries.get(taskId); const list = fn((e && e.att ? e.att : []).map((x) => Object.assign({}, x))); write(taskId, { att: list }); }
+  async function addFiles(taskId, files) {
+    for (const f0 of files) {
+      const f = await shrinkImage(f0), aid = "a" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+      await IDB.put(aid, f);
+      const a = { id: aid, name: f0.name || f.name, type: f.type, size: f.size, at: Date.now() };
+      if (f.size <= SYNC_MAX) a.pending = true;
+      setAtt(taskId, (l) => l.concat([a]));
+      if (a.pending && LS.get("lp-token")) {
+        try { const gid = await uploadAtt(a, f); if (gid) setAtt(taskId, (l) => l.map((x) => x.id === aid ? Object.assign(x, { gist: gid, pending: false }) : x)); }
+        catch (err) { toast("Hochladen hat nicht geklappt, die Datei ist auf diesem Gerät gespeichert."); }
+      }
+    }
+    toast(files.length === 1 ? "Datei hinzugefügt." : files.length + " Dateien hinzugefügt.");
+  }
+  async function uploadPending() {
+    if (!LS.get("lp-token")) return;
+    for (const e of S.entries.values()) for (const a of e.att || []) {
+      if (!a.pending || a.gist) continue;
+      const blob = await IDB.get(a.id); if (!blob) continue;
+      try { const gid = await uploadAtt(a, blob); if (gid) setAtt(e.id, (l) => l.map((x) => x.id === a.id ? Object.assign(x, { gist: gid, pending: false }) : x)); } catch (err) { return; }
+    }
+  }
+  async function getBlob(a) {
+    let b = await IDB.get(a.id);
+    if (b) return b;
+    if (!a.gist || !LS.get("lp-token")) return null;
+    const g = await gh("/gists/" + a.gist), f = g && g.files && g.files["datei.b64"];
+    if (!f) return null;
+    const txt = f.truncated ? await (await fetch(f.raw_url, { cache: "no-store" })).text() : f.content;
+    b = await fromB64(txt.trim(), a.type); await IDB.put(a.id, b); return b;
+  }
+  let viewURL = null;
+  async function openAtt(taskId, aid) {
+    const e = S.entries.get(taskId), a = (e && e.att || []).find((x) => x.id === aid); if (!a) return;
+    if (a.link) { sheet('<div class="sheet" role="dialog" aria-labelledby="vT"><h2 id="vT">' + esc(a.name) + '</h2><p style="margin:0;overflow-wrap:anywhere"><a href="' + esc(a.link) + '" target="_blank" rel="noopener">' + esc(a.link) + '</a></p><div class="actions"><a class="btn primary" href="' + esc(a.link) + '" target="_blank" rel="noopener">Öffnen</a><button class="btn danger" data-act="attDel" data-task="' + esc(taskId) + '" data-aid="' + esc(aid) + '">Entfernen</button><button class="btn" data-close="1">Schließen</button></div></div>'); return; }
+    toast("Datei wird geladen …");
+    let b = null; try { b = await getBlob(a); } catch (err) {}
+    if (!b) { toast(a.gist ? "Datei nicht erreichbar. Prüfe Internet und Sync-Token." : "Diese Datei liegt nur auf dem Gerät, auf dem du sie hinzugefügt hast."); return; }
+    if (viewURL) URL.revokeObjectURL(viewURL);
+    viewURL = URL.createObjectURL(b);
+    const img = /^image\//.test(a.type || b.type), pdf = /pdf/.test(a.type || b.type);
+    const canShare = !!(navigator.canShare && navigator.canShare({ files: [new File([b], a.name, { type: b.type })] }));
+    sheet('<div class="sheet wide" role="dialog" aria-labelledby="vT"><h2 id="vT">' + esc(a.name) + "</h2>" +
+      (img ? '<img class="viewimg" src="' + viewURL + '" alt="' + esc(a.name) + '">' : pdf ? '<iframe class="viewpdf" src="' + viewURL + '" title="' + esc(a.name) + '"></iframe>' : '<p class="empty" style="margin:0">Vorschau für diesen Dateityp nicht möglich. Öffne die Datei in einer anderen App.</p>') +
+      '<div class="actions"><a class="btn primary" href="' + viewURL + '" target="_blank" rel="noopener" download="' + esc(a.name) + '">Öffnen</a>' + (canShare ? '<button class="btn" data-act="attShare" data-task="' + esc(taskId) + '" data-aid="' + esc(aid) + '">Teilen oder sichern</button>' : "") +
+      '<button class="btn danger" data-act="attDel" data-task="' + esc(taskId) + '" data-aid="' + esc(aid) + '">Löschen</button><button class="btn" data-close="1">Schließen</button></div></div>');
+  }
+  async function delAtt(taskId, aid) {
+    const e = S.entries.get(taskId), a = (e && e.att || []).find((x) => x.id === aid); if (!a) return;
+    closeSheet(); setAtt(taskId, (l) => l.filter((x) => x.id !== aid)); IDB.del(aid);
+    if (a.gist && LS.get("lp-token")) gh("/gists/" + a.gist, { method: "DELETE" }).catch(() => {});
+    toast("Entfernt.");
+  }
+  function openLinkAdd(taskId) {
+    sheet('<form class="sheet" id="lkForm" aria-labelledby="lT"><h2 id="lT">Link hinzufügen</h2><p class="empty" style="margin:0">Zum Beispiel ein Link aus iCloud Drive, GoodNotes, OneDrive oder Stud.IP. Links sind auf allen Geräten da.</p>' +
+      '<div class="field"><label for="lk-url">Link</label><input type="text" id="lk-url" inputmode="url" placeholder="https://…" required></div>' +
+      '<div class="field"><label for="lk-name">Bezeichnung</label><input type="text" id="lk-name" placeholder="z. B. Lernzettel Kapitel 3"></div>' +
+      '<div class="actions"><button type="submit" class="btn primary">Hinzufügen</button><button type="button" class="btn" data-close="1">Abbrechen</button></div></form>');
+    $("#lkForm").addEventListener("submit", (ev) => {
+      ev.preventDefault(); ev.stopPropagation();
+      let u = $("#lk-url").value.trim(); if (!u) return; if (!/^[a-z][a-z0-9+.-]*:/i.test(u)) u = "https://" + u;
+      const name = $("#lk-name").value.trim() || u.replace(/^https?:\/\//, "").slice(0, 60);
+      closeSheet(); setAtt(taskId, (l) => l.concat([{ id: "l" + Date.now().toString(36), name, link: u, at: Date.now() }])); toast("Link hinzugefügt.");
+    });
+  }
+
   function libHint(e) {
     const id = e.id || "";
     if (id.indexOf("review-") === 0) return "Karteikarten der Woche wiederholen, Fehlerliste ergänzen. Was diese Woche liegen geblieben ist, heute nachholen.";
@@ -901,10 +1030,11 @@ ul.items { list-style: none; margin: 0; padding: 0; }
     $("#topnav").innerHTML = nav; $("#bottomnav").innerHTML = nav;
     if (!S.ready) return;
     const v = { heute: viewHeute, woche: viewWoche, module: viewModule, klausuren: viewKlausuren, archiv: viewArchiv, bibliothek: viewBibliothek }[S.view] || viewHeute;
-    const y = window.scrollY, ae = document.activeElement, keep = ae && ae.id && ae.tagName === "INPUT" ? ae.id : null;
+    const y = window.scrollY, ae = document.activeElement, keep = ae && ae.id && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA") ? ae.id : null;
+    const sel = keep && ae.tagName === "TEXTAREA" ? [ae.selectionStart, ae.selectionEnd] : null;
     $("#main").innerHTML = '<div style="display:flex;flex-direction:column;gap:16px">' + v() + "</div>";
     window.scrollTo(0, y);
-    if (keep && document.getElementById(keep)) document.getElementById(keep).focus();
+    if (keep && document.getElementById(keep)) { const k = document.getElementById(keep); k.focus(); if (sel) try { k.setSelectionRange(sel[0], sel[1]); } catch (x) {} }
   }
 
   // ---------- events ----------
@@ -940,6 +1070,10 @@ ul.items { list-style: none; margin: 0; padding: 0; }
     else if (act === "sync") openSync();
     else if (act === "routine") openRoutine();
     else if (act === "replan") openReplan();
+    else if (act === "attOpen" && e) openAtt(id, el.dataset.aid);
+    else if (act === "linkAdd" && e) openLinkAdd(id);
+    else if (act === "attDel") delAtt(el.dataset.task, el.dataset.aid);
+    else if (act === "attShare") { (async () => { const t = S.entries.get(el.dataset.task), a = (t.att || []).find((x) => x.id === el.dataset.aid), b = a && await getBlob(a); if (b) navigator.share({ files: [new File([b], a.name, { type: b.type })], title: a.name }).catch(() => {}); })(); }
     else if (act === "ask") openAsk(e ? askAbout(e) : "");
     else if (act === "askChip") { const ta = $("#askQ"); if (ta) { ta.value = el.dataset.q; ta.focus(); } }
     else if (act === "askGo") sendAsk(el.dataset.target);
@@ -952,7 +1086,11 @@ ul.items { list-style: none; margin: 0; padding: 0; }
     else if (act === "focNext" && FOC.s) focStart(FOC.s.work, FOC.s.brk, FOC.s.title);
     else if (act === "focStop") { FOC.s = null; focSave(); focTick(); if (S.view === "heute") render(); }
   });
+  document.addEventListener("input", (ev) => {
+    const el = ev.target; if (el.dataset && el.dataset.act === "note") { const li = el.closest("li.item"); if (li) saveNote(li.dataset.id, el.value); }
+  });
   document.addEventListener("change", (ev) => {
+    if (ev.target.dataset && ev.target.dataset.act === "attFile") { const li = ev.target.closest("li.item"), fs = [...(ev.target.files || [])]; if (li && fs.length) addFiles(li.dataset.id, fs); ev.target.value = ""; return; }
     const el = ev.target, li = el.closest && el.closest("li.item"); if (!li) return;
     const id = li.dataset.id;
     if (el.dataset.act === "date" && el.value) { write(id, { date: el.value, time: "" }); toast("Datum geändert."); }
