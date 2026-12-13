@@ -284,6 +284,9 @@ ul.items { list-style: none; margin: 0; padding: 0; }
 .rt .r2 { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .wdchip { border: 1px solid var(--line); background: var(--card); border-radius: 999px; padding: 3px 9px; font-size: .76rem; }
 .wdchip[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.rp { width: 100%; border-collapse: collapse; font-size: .85rem; }
+.rp th { text-align: left; font-size: .72rem; color: var(--muted); font-weight: 600; padding: 6px 4px; border-bottom: 1px solid var(--line); }
+.rp td { padding: 7px 4px; border-bottom: 1px solid var(--line); }
 .toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(90px + env(safe-area-inset-bottom)); background: var(--ink); color: var(--paper); padding: 9px 14px; border-radius: 12px; font-size: .85rem; z-index: 50; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
@@ -338,6 +341,8 @@ ul.items { list-style: none; margin: 0; padding: 0; }
   const byDate = (a, b) => (a.date || "9999").localeCompare(b.date || "9999") || (a.type === "Klausur" ? -1 : 0) - (b.type === "Klausur" ? -1 : 0) || String(a.title).localeCompare(String(b.title), "de", { numeric: true });
   const exams = () => active().filter((e) => e.type === "Klausur").sort(byDate);
   const isTask = (e) => e.type !== "Klausur";
+  // leftovers of a module whose exam has already passed are no longer "overdue"
+  const stale = (e) => { const m = mod(e.moduleId); return !!(m && m.examDate && m.examDate < today() && !e.deadline && e.origin !== "user"); };
   const LS = {
     get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
     set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} },
@@ -418,6 +423,74 @@ ul.items { list-style: none; margin: 0; padding: 0; }
       h: [hb.filter((x) => (r.h || {})[x.id]).length, hb.length],
       exam: active().some((e) => e.date === d && e.type === "Klausur")
     };
+  }
+
+  // ---------- redistribute open tasks with buffer before each exam ----------
+  const HOLI = ["2026-12-24", "2026-12-25", "2026-12-26", "2026-12-31", "2027-01-01"];
+  function capOf(d) {
+    if (HOLI.includes(d)) return 0;
+    if (exams().some((e) => e.date === d)) return 1;
+    const wd = parse(d).getDay(), free = d >= "2027-02-01" || (d >= "2026-12-21" && d <= "2027-01-03");
+    if (wd === 0) return d >= "2027-02-01" ? 2 : 0;
+    return { 1: 1.5, 2: 1.5, 3: 3, 4: 4, 5: 4, 6: 4.5 }[wd] + (free ? 0.5 : 0);
+  }
+  const readyBy = (m) => (m && m.readyBy) || "";
+  function movable(e) {
+    if (!isTask(e) || e.done || e.ro || e.origin === "user" || e.time || e.fixed || e.type !== "Aufgabe") return false;
+    const m = mod(e.moduleId);
+    if (!m || m.archived) return false;
+    return !!(e.deadline || readyBy(m) || (m.examDate && m.examDate > today()));
+  }
+  function planReplan() {
+    const now = new Date(), start = now.getHours() < 15 ? today() : addDays(today(), 1);
+    const all = active(), mv = all.filter(movable), mvIds = new Set(mv.map((e) => e.id));
+    const load = {}, per = {};
+    const L = (d) => load[d] || 0, P = (d, m) => ((per[d] || {})[m] || 0);
+    const put = (d, e) => { load[d] = L(d) + (Number(e.hours) || 0.5); per[d] = per[d] || {}; per[d][e.moduleId] = P(d, e.moduleId) + 1; };
+    for (const e of all) if (e.date && e.date >= start && isTask(e) && e.type !== "Wiederholung" && !mvIds.has(e.id)) put(e.date, e);
+    const jobs = mv.map((e) => {
+      const m = mod(e.moduleId), ex = m.examDate && m.examDate > start ? m.examDate : "";
+      let dl = e.deadline || (e.phase === "review" ? (ex ? addDays(ex, -2) : readyBy(m)) : readyBy(m) || (ex ? addDays(ex, -2) : ""));
+      if (!dl || dl < start) dl = dl && dl < start ? start : addDays(start, 60);
+      let ea = e.from && e.from > start ? e.from : start; if (ea > dl) ea = dl;
+      const base = (S.base.get(e.id) || e).date || start;
+      const tg = base < ea ? ea : base > dl ? dl : base;
+      return { e, ea, dl, tg, h: Number(e.hours) || 0.5 };
+    }).sort((a, b) => a.tg.localeCompare(b.tg) || a.dl.localeCompare(b.dl) || a.e.id.localeCompare(b.e.id));
+    const res = [], over = [];
+    for (const j of jobs) {
+      const fits = (d) => L(d) + j.h <= capOf(d) + 1e-9 && P(d, j.e.moduleId) < (j.h <= 1.5 ? 2 : 1);
+      let day = null;
+      for (let d = j.tg; d <= j.dl && !day; d = addDays(d, 1)) if (fits(d)) day = d;
+      for (let d = addDays(j.tg, -1); d >= j.ea && !day; d = addDays(d, -1)) if (fits(d)) day = d;
+      if (!day) {
+        let best = null, bv = 1e9;
+        for (let d = j.ea; d <= j.dl; d = addDays(d, 1)) { if (capOf(d) <= 1) continue; const v = L(d) + j.h - capOf(d) + Math.abs(diff(d, j.tg)) / 1000; if (v < bv) { bv = v; best = d; } }
+        day = best || j.dl; over.push(j.e);
+      }
+      put(day, j.e); res.push([j.e, day]);
+    }
+    return { start, res, over, moved: res.filter(([e, d]) => e.date !== d).length };
+  }
+  function openReplan() {
+    const r = planReplan(), t = today();
+    const mods = [...S.modules.values()].filter((m) => !m.archived && m.examDate && m.examDate >= t).sort((a, b) => a.examDate.localeCompare(b.examDate));
+    const rows = mods.map((m) => {
+      const mine = r.res.filter(([e]) => e.moduleId === m.id && e.phase !== "review").map(([, d]) => d).sort();
+      const last = mine.length ? mine[mine.length - 1] : "";
+      return "<tr><td><b>" + esc(m.code) + '</b></td><td class="tn">' + esc(fDate.format(parse(m.examDate))) + '</td><td class="tn">' + (m.readyBy ? esc(fDate.format(parse(m.readyBy))) : "") + '</td><td class="tn">' + (last ? esc(fDate.format(parse(last))) : "fertig") + "</td></tr>";
+    }).join("");
+    sheet('<div class="sheet" role="dialog" aria-labelledby="rpT"><h2 id="rpT">Plan neu verteilen</h2>' +
+      '<p class="empty" style="margin:0">Alle offenen Lernaufgaben werden ab ' + (r.start === t ? "heute" : "morgen") + " neu auf die Tage gelegt. Erledigtes bleibt erledigt. Neuer Stoff muss bis zum Stichtag sitzen, danach bleiben nur Altklausuren und Wiederholung bis zur Prüfung. Sonntage bleiben bis Ende Januar frei.</p>" +
+      '<table class="rp"><thead><tr><th>Modul</th><th>Prüfung</th><th>Drauf bis</th><th>Letzte neue Aufgabe</th></tr></thead><tbody>' + rows + "</tbody></table>" +
+      '<p class="empty" style="margin:0">' + r.res.length + " offene Aufgaben, davon " + r.moved + " mit neuem Datum." + (r.over.length ? " " + r.over.length + " passen nur, wenn ein Tag etwas voller wird als geplant." : " Alles passt in die geplanten Lernzeiten.") + "</p>" +
+      '<div class="actions"><button class="btn primary" data-act="replanGo">Übernehmen</button><button class="btn" data-close="1">Abbrechen</button></div></div>');
+  }
+  function doReplan() {
+    const r = planReplan(), now = Date.now();
+    for (const [e, d] of r.res) if (e.date !== d || e.time) S.ov[e.id] = Object.assign({}, S.ov[e.id], { date: d, time: "", u: now });
+    S.ov["cfg-replan"] = { rev: S.rev || "", u: now };
+    closeSheet(); commit(); toast(r.moved + " Aufgaben neu verteilt.");
   }
 
   // ---------- sync (secret gist in the user's GitHub account) ----------
@@ -539,7 +612,7 @@ ul.items { list-style: none; margin: 0; padding: 0; }
   // one task row, used everywhere
   function taskRow(e, o = {}) {
     const m = mod(e.moduleId), t = today();
-    const late = !e.done && !e.ro && !isArchived(e) && e.date && e.date < t && isTask(e);
+    const late = !e.done && !e.ro && !isArchived(e) && e.date && e.date < t && isTask(e) && e.type !== "Wiederholung" && !stale(e);
     const meta = ['<span class="mc"><i style="background:' + esc(m ? m.color : "var(--faint)") + '"></i>' + esc(m ? m.code : e.origin === "user" ? "Eigenes" : "Allgemein") + "</span>"];
     if (o.showDate && e.date) meta.push("<span class=\"tn\">" + esc(fShort.format(parse(e.date))) + "</span>");
     if (o.span) meta.push('<span class="tn">' + o.span + "</span>");
@@ -660,9 +733,11 @@ ul.items { list-style: none; margin: 0; padding: 0; }
 
     let c3 = "";
     if (isToday) {
-      const late = active().filter((e) => !e.done && e.date && e.date < t && isTask(e)).sort(byDate);
+      const late = active().filter((e) => !e.done && e.date && e.date < t && isTask(e) && e.type !== "Wiederholung" && !stale(e)).sort(byDate);
+      const seen = (S.ov["cfg-replan"] || {}).rev || "";
+      if (S.rev && seen < S.rev) c3 += '<section class="card" style="--dot:var(--accent-2)"><div class="card-head"><h2>Neuer Plan</h2></div><p class="empty" style="margin:0">Der Plan hat neue Stichtage mit Puffer vor jeder Prüfung. Verteile deine offenen Aufgaben einmal neu, dann passt alles zu deinem aktuellen Stand.</p><div class="actions"><button class="btn primary sm" data-act="replan">Plan neu verteilen</button></div></section>';
       if (late.length) c3 += '<section class="card"><div class="card-head"><h2>Liegen geblieben</h2><span class="count tn">' + late.length + " · " + hrs(sumH(late)) + '</span></div><ul class="items">' + late.slice(0, 6).map((e) => taskRow(e, { showDate: true, inLate: true })).join("") + "</ul>" +
-        (late.length > 6 ? '<div class="empty">und ' + (late.length - 6) + " weitere</div>" : "") + '<div class="actions"><button class="btn primary sm" data-act="lateToToday">Alle auf heute legen</button></div></section>';
+        (late.length > 6 ? '<div class="empty">und ' + (late.length - 6) + " weitere</div>" : "") + '<div class="actions"><button class="btn primary sm" data-act="replan">Neu verteilen</button><button class="btn sm" data-act="lateToToday">Alle auf heute legen</button></div></section>';
       const p = (LS.get("lp-focus-preset") || "25/5");
       c3 += '<section class="card" style="--dot:var(--accent-2)"><div class="card-head"><h2>Fokus</h2><span class="count">' + (p === "45/10" ? "45 + 10" : "25 + 5") + " zuletzt</span></div>" +
         '<div style="display:flex;align-items:flex-end;gap:10px"><span class="fcount tn">' + focCount() + '</span><span class="empty">' + (focCount() === 1 ? "Block" : "Blöcke") + " heute</span></div>" +
@@ -670,7 +745,7 @@ ul.items { list-style: none; margin: 0; padding: 0; }
     }
     const up = exams().filter((e) => e.date >= t).slice(0, 5);
     c3 += '<section class="card"><div class="card-head"><h2>Als Nächstes</h2><a class="link" href="#klausuren">alle Prüfungen</a></div>' +
-      (up.length ? '<ul class="up">' + up.map((e) => { const m = mod(e.moduleId), n = diff(t, e.date); return '<li><div><div class="n"><i style="background:' + esc(m ? m.color : "var(--faint)") + '"></i>' + esc(m ? m.name : e.title) + '</div><div class="d tn">' + esc(fShort.format(parse(e.date))) + (e.time ? " · " + esc(e.time) : "") + '</div></div><div class="left tn">' + (n === 0 ? "heute" : n) + (n ? "<small>" + (n === 1 ? "Tag" : "Tage") + "</small>" : "") + "</div></li>"; }).join("") + "</ul>" : '<div class="empty">Keine Prüfung mehr im Plan.</div>') + "</section>";
+      (up.length ? '<ul class="up">' + up.map((e) => { const m = mod(e.moduleId), n = diff(t, e.date); return '<li><div><div class="n"><i style="background:' + esc(m ? m.color : "var(--faint)") + '"></i>' + esc(m ? m.name : e.title) + '</div><div class="d tn">' + esc(fShort.format(parse(e.date))) + (e.time ? " · " + esc(e.time) : "") + (m && m.readyBy ? " · drauf bis " + esc(fDM.format(parse(m.readyBy))) : "") + '</div></div><div class="left tn">' + (n === 0 ? "heute" : n) + (n ? "<small>" + (n === 1 ? "Tag" : "Tage") + "</small>" : "") + "</div></li>"; }).join("") + "</ul>" : '<div class="empty">Keine Prüfung mehr im Plan.</div>') + "</section>";
 
     return h + '<div class="board"><div class="col">' + c1 + '</div><div class="col">' + c2 + '</div><div class="col">' + c3 + "</div></div>";
   }
@@ -692,11 +767,11 @@ ul.items { list-style: none; margin: 0; padding: 0; }
   function viewModule() {
     const t = today(), a = active();
     const mods = [...S.modules.values()].filter((m) => !m.archived).sort((x, y) => (x.examDate || "9999").localeCompare(y.examDate || "9999") || x.order - y.order);
-    let h = '<div class="pagehead"><div><h1>Module</h1><p>Sortiert nach Prüfungstermin.</p></div></div><div class="grid2">';
+    let h = '<div class="pagehead"><div><h1>Module</h1><p>Sortiert nach Prüfungstermin. „Drauf bis“ ist der Stichtag für neuen Stoff, danach nur noch Altklausuren und Wiederholung.</p></div><div class="actions"><button class="btn sm" data-act="replan">Plan neu verteilen</button></div></div><div class="grid2">';
     for (const m of mods) {
       const arr = a.filter((e) => e.moduleId === m.id && isTask(e)).sort((x, y) => x.done - y.done || byDate(x, y));
       const done = arr.filter((e) => e.done).length, pct = arr.length ? Math.round((done / arr.length) * 100) : 0;
-      const ex = m.examDate ? (m.examDate >= t ? "Prüfung " + fDate.format(parse(m.examDate)) + ", " + days1(m.examDate) : "Prüfung war am " + fDate.format(parse(m.examDate))) : "Prüfungstermin offen";
+      const ex = (m.examDate ? (m.examDate >= t ? "Prüfung " + fDate.format(parse(m.examDate)) + ", " + days1(m.examDate) : "Prüfung war am " + fDate.format(parse(m.examDate))) : "Prüfungstermin offen") + (m.readyBy && m.examDate >= t ? " · drauf bis " + fDate.format(parse(m.readyBy)) : "");
       const open = S.openCards.has(m.id);
       h += '<section class="card mcard"><button class="mhead" data-act="card" data-mod="' + esc(m.id) + '" aria-expanded="' + open + '" style="--mc:' + esc(m.color) + '"><span><span class="name">' + esc(m.name) + '</span><br><span class="sub">' + esc(ex) + '</span></span><span class="cnt tn"><b>' + pct + "%</b>" + done + "/" + arr.length + " · " + hrs(sumH(arr.filter((e) => !e.done))) + ' offen</span><span class="bar"><i style="width:' + pct + '%"></i></span></button>' +
         (open ? '<div class="mbody">' + (LIB.m.some((x) => x.mod === m.id) ? '<div style="padding:8px 10px"><a href="#bibliothek" data-act="lib" data-mod="' + esc(m.id) + '">Lernstrategie für dieses Modul</a></div>' : "") + (arr.length ? '<ul class="items">' + arr.map((e) => taskRow(e, { showDate: true })).join("") + "</ul>" : '<div class="empty" style="padding:10px">Keine Aufgaben.</div>') + "</div>" : "") + "</section>";
@@ -709,7 +784,7 @@ ul.items { list-style: none; margin: 0; padding: 0; }
     let h = '<div class="pagehead"><div><h1>Prüfungen</h1><p>' + exams().filter((e) => e.date >= t).length + ' anstehend</p></div></div><section class="card"><ul class="exlist">';
     for (const e of exams()) {
       const m = mod(e.moduleId), n = diff(t, e.date);
-      h += '<li class="' + (n < 0 ? "past" : "") + '" style="--mc:' + esc(m ? m.color : "var(--line)") + '"><span class="when tn">' + esc(fShort.format(parse(e.date))) + '</span><span class="what"><b>' + esc(e.title) + "</b><span>" + esc(e.time || "Uhrzeit laut Aushang") + '</span></span><span class="left tn">' + (n < 0 ? "vorbei" : n === 0 ? "heute" : n + "<small>" + (n === 1 ? "Tag" : "Tage") + "</small>") + "</span></li>";
+      h += '<li class="' + (n < 0 ? "past" : "") + '" style="--mc:' + esc(m ? m.color : "var(--line)") + '"><span class="when tn">' + esc(fShort.format(parse(e.date))) + '</span><span class="what"><b>' + esc(e.title) + "</b><span>" + esc(e.time || "Uhrzeit laut Aushang") + (m && m.readyBy && n >= 0 ? " · Stoff drauf bis " + esc(fDate.format(parse(m.readyBy))) : "") + '</span></span><span class="left tn">' + (n < 0 ? "vorbei" : n === 0 ? "heute" : n + "<small>" + (n === 1 ? "Tag" : "Tage") + "</small>") + "</span></li>";
     }
     h += "</ul></section>";
     const open = a.filter((e) => (e.type === "Offen" || e.type === "Abgabe") && !e.done).sort(byDate);
@@ -787,7 +862,7 @@ ul.items { list-style: none; margin: 0; padding: 0; }
       toast("Erledigt. Wiederholung am " + fShort.format(parse(d)) + " eingeplant.");
     }
     else if (act === "lateToToday") {
-      const t = today(), ids = active().filter((x) => !x.done && x.date && x.date < t && isTask(x)).map((x) => x.id);
+      const t = today(), ids = active().filter((x) => !x.done && x.date && x.date < t && isTask(x) && x.type !== "Wiederholung" && !stale(x)).map((x) => x.id);
       writeMany(ids, () => ({ date: t, time: "" })); toast(ids.length + " Aufgaben auf heute gelegt.");
     }
     else if (act === "pickDay") { S.day = el.dataset.d; S.open = null; if (el.dataset.go && S.view !== "heute") { location.hash = "#heute"; } else render(); }
@@ -801,6 +876,8 @@ ul.items { list-style: none; margin: 0; padding: 0; }
     else if (act === "delCfg") { setCfg(el.dataset.k, cfg(el.dataset.k).filter((x) => x.id !== el.dataset.id)); }
     else if (act === "sync") openSync();
     else if (act === "routine") openRoutine();
+    else if (act === "replan") openReplan();
+    else if (act === "replanGo") doReplan();
     else if (act === "addSheet") openAdd();
     else if (act === "lib") { S.openCards.add("libm-" + el.dataset.mod); }
     else if (act === "libopen") { ev.preventDefault(); S.openCards.add(el.dataset.key); render(); const x = document.querySelector('[data-mod="' + el.dataset.key + '"]'); if (x) x.scrollIntoView({ block: "start", behavior: "smooth" }); }
@@ -893,6 +970,7 @@ ul.items { list-style: none; margin: 0; padding: 0; }
     try { const r = await fetch("plan.json", { cache: "no-cache" }); if (r.ok) { plan = await r.json(); LS.set("lp-plan", JSON.stringify(plan)); } } catch (e) {}
     if (!plan) { try { plan = JSON.parse(LS.get("lp-plan")); } catch (e) {} }
     if (!plan) { $("#main").innerHTML = '<div class="notice">Der Lernplan konnte nicht geladen werden. Prüfe die Internetverbindung und öffne die App erneut.</div>'; setStatus("Offline", true); return; }
+    S.rev = (plan.meta && plan.meta.rev) || "";
     S.modules = new Map(plan.modules.map((m) => [m.id, m]));
     S.base = new Map(plan.entries.filter((e) => !e.archived).map((e) => [e.id, e]));
     ARCHIVE = plan.entries.filter((e) => e.archived).map((e) => Object.assign({}, e, { ro: true }));
