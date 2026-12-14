@@ -470,7 +470,7 @@ ul.items { list-style: none; margin: 0; padding: 0; }
     if (HOLI.includes(d)) return 0;
     if (exams().some((e) => e.date === d)) return 1;
     const wd = parse(d).getDay(), free = d >= "2027-02-01" || (d >= "2026-12-21" && d <= "2027-01-03");
-    if (wd === 0) return d >= "2027-02-01" ? 2 : 0;
+    if (wd === 0) return d >= "2026-12-20" ? 2 : 0;
     return { 1: 1.5, 2: 1.5, 3: 3, 4: 4, 5: 4, 6: 4.5 }[wd] + (free ? 0.5 : 0);
   }
   const readyBy = (m) => (m && m.readyBy) || "";
@@ -527,7 +527,7 @@ ul.items { list-style: none; margin: 0; padding: 0; }
       return "<tr><td><b>" + esc(m.code) + '</b></td><td class="tn">' + esc(fDate.format(parse(m.examDate))) + '</td><td class="tn">' + (m.readyBy ? esc(fDate.format(parse(m.readyBy))) : "") + '</td><td class="tn">' + (last ? esc(fDate.format(parse(last))) : "fertig") + "</td></tr>";
     }).join("");
     sheet('<div class="sheet" role="dialog" aria-labelledby="rpT"><h2 id="rpT">Plan neu verteilen</h2>' +
-      '<p class="empty" style="margin:0">Alle offenen Lernaufgaben werden ab ' + (r.start === t ? "heute" : "morgen") + " neu auf die Tage gelegt. Erledigtes bleibt erledigt, die Reihenfolge innerhalb eines Moduls auch. Neuer Stoff muss bis zum Stichtag sitzen, danach bleiben nur Altklausuren und Wiederholung bis zur Prüfung. Sonntage bleiben bis Ende Januar frei.</p>" +
+      '<p class="empty" style="margin:0">Alle offenen Lernaufgaben werden ab ' + (r.start === t ? "heute" : "morgen") + " neu auf die Tage gelegt. Erledigtes bleibt erledigt, die Reihenfolge innerhalb eines Moduls auch. Neuer Stoff muss bis zum Stichtag sitzen, danach bleiben nur Altklausuren und Wiederholung bis zur Prüfung. Sonntage haben bis zu 2 Stunden.</p>" +
       (r.late.length ? '<p style="margin:0"><b>Liegen geblieben kommt zuerst:</b> ' + r.late.length + " Aufgaben, fertig bis " + esc(fShort.format(parse(r.late.map((x) => x[1]).sort().pop()))) + ". Alles, was danach geplant war, rückt bei Bedarf nach hinten.</p>" : "") +
       '<div class="sec" style="margin:4px 0 -6px">Als Nächstes</div><ul class="items rp-next">' + r.res.slice().sort((a, b) => a[1].localeCompare(b[1])).slice(0, 6).map(([e, d, l]) => { const m = mod(e.moduleId); return '<li class="rp-li"><span class="tn">' + esc(fShort.format(parse(d))) + '</span><span><b>' + esc(m ? m.code : "") + "</b> " + esc(e.title) + (l ? ' <span class="tag hi">lag liegen</span>' : "") + "</span></li>"; }).join("") + "</ul>" +
       '<table class="rp"><thead><tr><th>Modul</th><th>Prüfung</th><th>Drauf bis</th><th>Letzte neue Aufgabe</th></tr></thead><tbody>' + rows + "</tbody></table>" +
