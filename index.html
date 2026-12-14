@@ -387,7 +387,8 @@ ul.items { list-style: none; margin: 0; padding: 0; }
   }
   // a new plan revision can reset old date shifts, so the new day plan shows; ticks, notes and files stay
   function applyReset() {
-    if (!S.reset || ((S.ov["cfg-reset"] || {}).rev || "") >= S.reset) return false;
+    if (S.force) S.force = false;
+    else if (!S.reset || ((S.ov["cfg-reset"] || {}).rev || "") >= S.reset) return false;
     const now = Date.now();
     for (const id in S.ov) {
       if (!S.base.has(id)) continue;
@@ -1202,6 +1203,7 @@ ul.items { list-style: none; margin: 0; padding: 0; }
     if (!plan) { $("#main").innerHTML = '<div class="notice">Der Lernplan konnte nicht geladen werden. Prüfe die Internetverbindung und öffne die App erneut.</div>'; setStatus("Offline", true); return; }
     S.rev = (plan.meta && plan.meta.rev) || "";
     S.reset = (plan.meta && plan.meta.resetDates) || "";
+    if (/[?&]reset/.test(location.search)) { S.force = true; try { history.replaceState(null, "", location.pathname + location.hash); } catch (e) {} }
     S.modules = new Map(plan.modules.map((m) => [m.id, m]));
     S.base = new Map(plan.entries.filter((e) => !e.archived).map((e) => [e.id, e]));
     ARCHIVE = plan.entries.filter((e) => e.archived).map((e) => Object.assign({}, e, { ro: true }));
