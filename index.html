@@ -392,7 +392,7 @@ ul.items { list-style: none; margin: 0; padding: 0; }
     for (const id in S.ov) {
       if (!S.base.has(id)) continue;
       const o = S.ov[id];
-      if (o.done || !("date" in o || "time" in o)) continue;
+      if (!("date" in o || "time" in o)) continue;
       const n = Object.assign({}, o); delete n.date; delete n.time; n.u = now; S.ov[id] = n;
     }
     S.ov["cfg-reset"] = { rev: S.reset, u: now };
@@ -486,7 +486,7 @@ ul.items { list-style: none; margin: 0; padding: 0; }
     const load = {}, per = {};
     const L = (d) => load[d] || 0, P = (d, m) => ((per[d] || {})[m] || 0);
     const put = (d, e) => { load[d] = L(d) + (Number(e.hours) || 0.5); per[d] = per[d] || {}; per[d][e.moduleId] = P(d, e.moduleId) + 1; };
-    for (const e of all) if (e.date && e.date >= start && isTask(e) && e.type !== "Wiederholung" && !mvIds.has(e.id)) put(e.date, e);
+    for (const e of all) if (e.date && e.date >= start && isTask(e) && !e.done && e.type !== "Wiederholung" && !mvIds.has(e.id)) put(e.date, e);
     const jobs = mv.map((e) => {
       const m = mod(e.moduleId), ex = m.examDate && m.examDate > start ? m.examDate : "";
       let dl = e.deadline || (e.phase === "review" ? (ex ? addDays(ex, -2) : readyBy(m)) : readyBy(m) || (ex ? addDays(ex, -2) : ""));
@@ -628,6 +628,7 @@ ul.items { list-style: none; margin: 0; padding: 0; }
       if (err.status === 401 || err.status === 403) setStatus("Token ungültig", true);
       else if (err.status === 404) { LS.del("lp-gist"); setStatus("Sync-Datei fehlt", true); }
       else setStatus("Offline, lokal gespeichert", true);
+      if (applyReset()) { saveLocal(); rebuild(); render(); }
     }
     syncing = false;
     if (again) { again = false; sync(); }
@@ -1181,12 +1182,22 @@ ul.items { list-style: none; margin: 0; padding: 0; }
   let lastDay = today();
   setInterval(() => { if (today() !== lastDay) { if (S.day === lastDay) S.day = today(); lastDay = today(); render(); } }, 60000);
 
+  // a newer plan online: reload once so it shows without closing the app
+  async function checkPlan() {
+    try {
+      const r = await fetch("plan.json?v=" + Date.now(), { cache: "no-store" });
+      if (!r.ok) return;
+      const p = await r.json(), rev = (p.meta && p.meta.rev) || "";
+      if (rev && rev !== S.rev) { LS.set("lp-plan", JSON.stringify(p)); location.reload(); }
+    } catch (e) {}
+  }
+
   // ---------- start ----------
   (async function init() {
     try { S.ov = JSON.parse(LS.get("lp-ov") || "{}") || {}; } catch (e) { S.ov = {}; }
     S.day = today(); route(); focTick();
     let plan = null;
-    try { const r = await fetch("plan.json", { cache: "no-cache" }); if (r.ok) { plan = await r.json(); LS.set("lp-plan", JSON.stringify(plan)); } } catch (e) {}
+    try { const r = await fetch("plan.json?v=" + Date.now(), { cache: "no-store" }); if (r.ok) { plan = await r.json(); LS.set("lp-plan", JSON.stringify(plan)); } } catch (e) {}
     if (!plan) { try { plan = JSON.parse(LS.get("lp-plan")); } catch (e) {} }
     if (!plan) { $("#main").innerHTML = '<div class="notice">Der Lernplan konnte nicht geladen werden. Prüfe die Internetverbindung und öffne die App erneut.</div>'; setStatus("Offline", true); return; }
     S.rev = (plan.meta && plan.meta.rev) || "";
@@ -1194,9 +1205,10 @@ ul.items { list-style: none; margin: 0; padding: 0; }
     S.modules = new Map(plan.modules.map((m) => [m.id, m]));
     S.base = new Map(plan.entries.filter((e) => !e.archived).map((e) => [e.id, e]));
     ARCHIVE = plan.entries.filter((e) => e.archived).map((e) => Object.assign({}, e, { ro: true }));
-    S.ready = true; rebuild(); render();
+    S.ready = true; if (!LS.get("lp-token") && applyReset()) saveLocal(); rebuild(); render();
     sync();
-    document.addEventListener("visibilitychange", () => { if (!document.hidden) { render(); sync(); } });
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) { render(); sync(); checkPlan(); } });
+    setInterval(() => { if (!document.hidden) checkPlan(); }, 300000);
     setInterval(() => { if (!document.hidden && LS.get("lp-token")) sync(); }, 60000);
     if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
   })();
