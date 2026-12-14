@@ -385,6 +385,20 @@ ul.items { list-style: none; margin: 0; padding: 0; }
     for (const id in S.ov) { const o = S.ov[id]; if (!isMeta(id) && !S.base.has(id) && o.title && !o.del) m.set(id, Object.assign({}, o, { id })); }
     S.entries = m;
   }
+  // a new plan revision can reset old date shifts, so the new day plan shows; ticks, notes and files stay
+  function applyReset() {
+    if (!S.reset || ((S.ov["cfg-reset"] || {}).rev || "") >= S.reset) return false;
+    const now = Date.now();
+    for (const id in S.ov) {
+      if (!S.base.has(id)) continue;
+      const o = S.ov[id];
+      if (o.done || !("date" in o || "time" in o)) continue;
+      const n = Object.assign({}, o); delete n.date; delete n.time; n.u = now; S.ov[id] = n;
+    }
+    S.ov["cfg-reset"] = { rev: S.reset, u: now };
+    S.ov["cfg-replan"] = { rev: S.rev || "", u: now };
+    return true;
+  }
   function saveLocal() { LS.set("lp-ov", JSON.stringify(S.ov)); }
   function commit() { saveLocal(); rebuild(); render(); queueSync(); }
   function write(id, patch) { S.ov[id] = Object.assign({}, S.ov[id], patch, { u: Date.now() }); commit(); }
@@ -582,7 +596,7 @@ ul.items { list-style: none; margin: 0; padding: 0; }
     return r.status === 204 ? null : r.json();
   }
   async function sync() {
-    if (!LS.get("lp-token")) { setStatus("Nur dieses Gerät", true); return; }
+    if (!LS.get("lp-token")) { if (applyReset()) { saveLocal(); rebuild(); render(); } setStatus("Nur dieses Gerät", true); return; }
     if (syncing) { again = true; return; }
     syncing = true;
     try {
@@ -605,6 +619,7 @@ ul.items { list-style: none; margin: 0; padding: 0; }
       let pulled = false, push = false;
       for (const k in remote) { if (!S.ov[k] || (remote[k].u || 0) > (S.ov[k].u || 0)) { S.ov[k] = remote[k]; pulled = true; } }
       for (const k in S.ov) { if (!remote[k] || (S.ov[k].u || 0) > (remote[k].u || 0)) { push = true; break; } }
+      if (applyReset()) { pulled = true; push = true; }
       if (pulled) { saveLocal(); rebuild(); render(); }
       if (push) await gh("/gists/" + id, { method: "PATCH", body: JSON.stringify({ files: { [FILE]: { content: JSON.stringify({ v: 1, e: S.ov }) } } }) });
       setStatus("Synchronisiert");
@@ -1175,6 +1190,7 @@ ul.items { list-style: none; margin: 0; padding: 0; }
     if (!plan) { try { plan = JSON.parse(LS.get("lp-plan")); } catch (e) {} }
     if (!plan) { $("#main").innerHTML = '<div class="notice">Der Lernplan konnte nicht geladen werden. Prüfe die Internetverbindung und öffne die App erneut.</div>'; setStatus("Offline", true); return; }
     S.rev = (plan.meta && plan.meta.rev) || "";
+    S.reset = (plan.meta && plan.meta.resetDates) || "";
     S.modules = new Map(plan.modules.map((m) => [m.id, m]));
     S.base = new Map(plan.entries.filter((e) => !e.archived).map((e) => [e.id, e]));
     ARCHIVE = plan.entries.filter((e) => e.archived).map((e) => Object.assign({}, e, { ro: true }));
