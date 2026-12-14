@@ -388,7 +388,7 @@ ul.items { list-style: none; margin: 0; padding: 0; }
   // a new plan revision can reset old date shifts, so the new day plan shows; ticks, notes and files stay
   function applyReset() {
     if (S.force) S.force = false;
-    else if (!S.reset || ((S.ov["cfg-reset"] || {}).rev || "") >= S.reset) return false;
+    else if (!S.reset || (LS.get("lp-reset") || "") >= S.reset) return false;
     const now = Date.now();
     for (const id in S.ov) {
       if (!S.base.has(id)) continue;
@@ -396,7 +396,7 @@ ul.items { list-style: none; margin: 0; padding: 0; }
       if (!("date" in o || "time" in o)) continue;
       const n = Object.assign({}, o); delete n.date; delete n.time; n.u = now; S.ov[id] = n;
     }
-    S.ov["cfg-reset"] = { rev: S.reset, u: now };
+    S.ov["cfg-reset"] = { rev: S.reset, u: now }; LS.set("lp-reset", S.reset || "");
     S.ov["cfg-replan"] = { rev: S.rev || "", u: now };
     return true;
   }
